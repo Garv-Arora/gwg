@@ -188,6 +188,11 @@ CI runs the same suite against `pgvector/pgvector:pg16` on every push and PR.
   three-tier billing. → ship V1.
 - **Phase 5 — Agents (V2)** — live agents over the brain (scaffolded here).
 
+**Planned optimizations:** vector quantization (Google's **TurboQuant**) to cut
+per-tenant vector memory/cost at scale — deferred past the MVP; it slots in
+behind the `VectorStore` interface without touching the pipeline. See
+[`docs/adr/0001`](docs/adr/0001-vector-store-and-quantization.md).
+
 ## Open product decisions (PRD §21)
 
 Tracked, not yet resolved (none block Phase 0): ZDR for regulated tenants;
