@@ -1,11 +1,13 @@
 /**
- * @adaapt/ingestion — Layer 1 connectors + the Inngest ingestion pipeline
- * (PRD §12). Built in Phase 1: connectors (Upload + Gmail first per §21),
- * extract → chunk → embed → extract-entities → resolve → layer-update → finalize.
- *
- * Phase 0 establishes the seam only. The pipeline is idempotent per
- * (sourceId, externalId) and runs every step under withTenant() from @adaapt/db
- * so RLS scopes all writes.
+ * @adaapt/ingestion — Layer 1 connectors + the ingestion pipeline (PRD §12).
+ * V1 MVP ships the Upload (text) path synchronously; the same pipeline is what
+ * the Inngest `brain/ingest.document` workflow and the Gmail/Drive connectors
+ * fan out into in later phases.
  */
 export const INGESTION_PIPELINE = "brain/ingest.document";
 export const SYNC_SOURCE = "brain/sync.source";
+
+export * from "./extract.js";
+export * from "./chunk.js";
+export * from "./pipeline.js";
+export * from "./deps.js";

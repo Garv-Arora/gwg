@@ -9,6 +9,10 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@adaapt/brain": "*",
+    "@adaapt/db": "*",
+    "@adaapt/ingestion": "*",
+    "@adaapt/shared": "*",
     "pg": "^8.13.0"
   },
   "devDependencies": {

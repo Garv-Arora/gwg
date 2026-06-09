@@ -86,6 +86,21 @@ export const GetRecentChangesInput = z.object({
 });
 export type GetRecentChangesInput = z.infer<typeof GetRecentChangesInput>;
 
+// ── Web API request bodies (PRD §10 M2/M5) ───────────────────────────────────
+export const IngestRequest = z.object({
+  title: z.string().optional(),
+  uri: z.string().optional(),
+  mimeType: z.string().optional(),
+  text: z.string().min(1),
+});
+export type IngestRequest = z.infer<typeof IngestRequest>;
+
+export const ChatRequest = z.object({
+  message: z.string().min(1),
+  conversationId: z.string().optional(),
+});
+export type ChatRequest = z.infer<typeof ChatRequest>;
+
 /** The MCP tool names a tenant token's scopes can allowlist (PRD §8.1). */
 export const McpToolName = z.enum([
   "search_brain",

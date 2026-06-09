@@ -15,21 +15,30 @@ This repository is built strictly in the phase order defined in the PRD (§16).
 
 ---
 
-## Status — Phase 0: Foundations ✅
+## Status
 
-| Area                        | State                                                              |
-| --------------------------- | ------------------------------------------------------------------ |
-| Monorepo scaffold (PRD §18) | ✅ npm workspaces: `apps/web` + `packages/*`                       |
-| Data model (PRD §9)         | ✅ Prisma schema, all entities + the V2 agent scaffold             |
-| Migrations                  | ✅ pgvector extension, HNSW ANN index, full-text `tsvector` + GIN  |
-| Multi-tenancy (PRD §14)     | ✅ Row-Level Security enabled **and forced** on every tenant table |
-| Isolation suite (PRD §14.8) | ✅ 10 tests, run against real Postgres + pgvector + RLS in CI      |
-| Model routing (PRD §7.1)    | ✅ Opus 4.8 / Sonnet 4.6 / Haiku 4.5 + Voyage client               |
-| CI                          | ✅ build, typecheck, format, isolation suite gating every PR       |
+**Phase 0 — Foundations** and the **MVP vertical slice** (ingest → brain →
+grounded chat) are in place; all backends have deterministic local
+implementations so the whole pipeline runs in CI with no API keys.
 
-Later phases (ingestion pipeline, grounded chat + retrieval, the per-tenant MCP
-server, Mission Control, governance, Stripe billing) build additively on these
-seams — see **Build Phases** below.
+| Area                             | State                                                                |
+| -------------------------------- | -------------------------------------------------------------------- |
+| Monorepo scaffold (PRD §18)      | ✅ npm workspaces: `apps/web` + `packages/*`                         |
+| Data model (PRD §9)              | ✅ Prisma schema, all entities + the V2 agent scaffold               |
+| Migrations                       | ✅ pgvector extension, HNSW ANN index, full-text `tsvector` + GIN    |
+| Multi-tenancy (PRD §14)          | ✅ Row-Level Security enabled **and forced** on every tenant table   |
+| Model routing (PRD §7.1)         | ✅ Opus 4.8 / Sonnet 4.6 / Haiku 4.5 + Voyage client                 |
+| Ingestion pipeline (PRD §12)     | ✅ extract → chunk → embed → vectors → entity graph (idempotent)     |
+| Vector store                     | ✅ Turbopuffer (namespace per tenant) **or** pgvector, env-switch    |
+| Hybrid retrieval + GraphRAG-lite | ✅ vector + keyword (RRF) + rerank, entity-aware (PRD §13)           |
+| Grounded chat (PRD §10 M5)       | ✅ retrieve → synthesize → cite; refuses when unknown                |
+| Isolation suite (PRD §14.8)      | ✅ 23 tests (isolation + pipeline + units) on real Postgres in CI    |
+| Go-to-market kit                 | ✅ `docs/gtm/` — one-pager, demo script, outreach, security, pricing |
+| CI                               | ✅ build, typecheck, format, full test suite gating every PR         |
+
+Still ahead: OAuth connectors (Gmail/Drive), the Inngest durable pipeline, the
+three-layer brain assembly + gaps report, the per-tenant MCP server, Mission
+Control, governance UI, and Stripe billing — see **Build Phases** below.
 
 ---
 
@@ -41,7 +50,7 @@ Six layers (PRD §6). Phase 0 lays down Layers 2 & 6 (the Brain + Governance):
 Layer 5  Interface      Next.js app (Mission Control + grounded chat) · per-tenant MCP server
 Layer 4  Agents (V2)    Inbox / Leads / Reporting / Ops — scaffolded only
 Layer 3  Orchestration  Inngest (durable ingestion) · Retrieval service (hybrid RAG + rerank)
-Layer 2  Knowledge      pgvector embeddings · Entities + Relationships · Documents + Chunks
+Layer 2  Knowledge      Turbopuffer/pgvector embeddings · Entities + Relationships (graph) · Documents + Chunks
 Layer 1  Integration    Connectors: Gmail · Drive · Slack · Notion · Upload
 Layer 6  Governance     RLS · Permissions · Audit log · Eval (cross-cutting)
 ```
@@ -60,7 +69,42 @@ Isolation is enforced in the database, not just the app (PRD §14.1):
   superuser / BYPASSRLS role (used solely for migrations + seeding) is exempt.
 
 The mandatory isolation suite (`tests/`) proves cross-tenant reads, writes, and
-MCP-token resolution are all denied.
+MCP-token resolution are all denied — including the new ingest and vector-search
+surfaces. The vector store keeps tenant vectors in a **per-tenant Turbopuffer
+namespace**; authoritative content + access control stay in the RLS Postgres, so
+moving embeddings out does not weaken isolation.
+
+---
+
+## MVP slice — ingest → grounded chat
+
+The vertical slice runs end-to-end. With the app running and a tenant created:
+
+```bash
+# Ingest a document (text/markdown/csv)
+curl -X POST localhost:3000/api/ingest \
+  -H 'content-type: application/json' -H 'x-tenant-id: <tenantId>' \
+  -d '{"title":"Pricing policy","text":"Acme charges repeat clients a 15% discount."}'
+
+# Ask the brain — grounded answer with citations, or an honest "I don't know"
+curl -X POST localhost:3000/api/chat \
+  -H 'content-type: application/json' -H 'x-tenant-id: <tenantId>' \
+  -d '{"message":"what discount do repeat clients get?"}'
+```
+
+Pipeline: `extract → chunk → embed → vectors → entity graph` (idempotent per
+document). Retrieval: vector (Turbopuffer/pgvector) + keyword (Postgres FTS)
+fused with RRF, reranked, and entity-aware (GraphRAG-lite). Backends are
+env-switchable (`VECTOR_BACKEND`, `EMBEDDINGS_BACKEND`, `EXTRACTOR`); the
+`hashing`/`pgvector`/`heuristic` set runs deterministically with no API keys.
+
+## Go-to-market
+
+`docs/gtm/` holds the enterprise sales kit: the one-pager, a 15-minute demo
+runbook, a cold-outbound sequence, a reviewer-ready security one-pager, an
+objection playbook, and pricing. The wedge is the **gaps & contradictions
+report**; the moat is **DB-level tenant isolation** (hand the isolation suite to
+their security team) and **MCP-first** (the substrate every AI plugs into).
 
 ---
 
@@ -84,8 +128,9 @@ adaapt-brain/
 ## Tech stack (PRD §7)
 
 TypeScript (strict) · Next.js 15 / React 19 · Supabase (Postgres 16 + pgvector)
-· Prisma · Supabase Auth + RLS · Inngest · Anthropic Claude API · Voyage AI
-embeddings + rerank · MCP TypeScript SDK · Stripe · Langfuse.
+· **Turbopuffer** (vector store, per-tenant namespaces) · Prisma · Supabase Auth
+with RLS · Inngest · Anthropic Claude API · Voyage AI embeddings + rerank · MCP
+TypeScript SDK · Stripe · Langfuse.
 
 ---
 
@@ -132,10 +177,11 @@ CI runs the same suite against `pgvector/pgvector:pg16` on every push and PR.
 ## Build phases (PRD §16)
 
 - **Phase 0 — Foundations** ✅ schema, pgvector + RLS, isolation suite, CI.
-- **Phase 1 — Ingest & Brain** — connectors (Upload + Gmail first), the Inngest
-  pipeline, embeddings, entity extraction, the three-layer brain + gaps report.
-- **Phase 2 — Consume the Brain** — grounded chat with citations, hybrid
-  retrieval + rerank, Langfuse eval harness.
+- **Phase 1 — Ingest & Brain** 🟡 the ingestion pipeline + entity graph land
+  here (✅ upload/text path); remaining: OAuth connectors (Gmail/Drive), the
+  Inngest durable wrapper, the three-layer brain assembly + gaps report.
+- **Phase 2 — Consume the Brain** 🟡 grounded chat with citations + hybrid
+  retrieval/rerank ✅; remaining: the Langfuse eval harness + release gates.
 - **Phase 3 — MCP (V1 gate)** — the per-tenant MCP server, token
   issuance/scoping/revocation, all three consumption modes.
 - **Phase 4 — Control & Monetize** — Mission Control, governance/audit, Stripe

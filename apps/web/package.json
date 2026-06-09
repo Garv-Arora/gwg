@@ -10,7 +10,9 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@adaapt/brain": "*",
     "@adaapt/db": "*",
+    "@adaapt/ingestion": "*",
     "@adaapt/shared": "*",
     "next": "^15.0.3",
     "react": "^19.0.0",
