@@ -1,147 +1,149 @@
-# UdhariClub
+# Adaapt Brain
 
-> Settle trip expenses without the awkward "bhai paise bhej" conversation.
+> The structured, always-current, executable knowledge layer for a business —
+> queryable by humans and, via **MCP**, by any AI client.
 
-A mobile-first, no-login expense-splitting web app built for Indian friend
-groups. Create a trip, share an invite link, add expenses, see the simplest
-possible settlement plan, and ping the group on WhatsApp — that's it.
+Adaapt Brain is a multi-tenant **Company Brain** platform. It ingests a
+company's scattered knowledge (docs, email, Slack, CRM notes, wikis), extracts
+it into a structured world model, keeps it current, and serves it two ways:
 
-- **Stack** — Next.js 14 (App Router), TypeScript, Tailwind CSS, Supabase Postgres
-- **Auth** — none for MVP; soft identity from a phone number stored in `localStorage`
-- **Style** — dark fintech aesthetic, mint-green money accents, gold settlement highlights
+1. **To people** — grounded chat + a Mission Control dashboard.
+2. **To any AI** — a per-tenant **MCP server** so Claude.ai, Claude Code,
+   Cursor, or our own agents start every session with full company context.
 
-## Quick start
+This repository is built strictly in the phase order defined in the PRD (§16).
+
+---
+
+## Status — Phase 0: Foundations ✅
+
+| Area                        | State                                                              |
+| --------------------------- | ------------------------------------------------------------------ |
+| Monorepo scaffold (PRD §18) | ✅ npm workspaces: `apps/web` + `packages/*`                       |
+| Data model (PRD §9)         | ✅ Prisma schema, all entities + the V2 agent scaffold             |
+| Migrations                  | ✅ pgvector extension, HNSW ANN index, full-text `tsvector` + GIN  |
+| Multi-tenancy (PRD §14)     | ✅ Row-Level Security enabled **and forced** on every tenant table |
+| Isolation suite (PRD §14.8) | ✅ 10 tests, run against real Postgres + pgvector + RLS in CI      |
+| Model routing (PRD §7.1)    | ✅ Opus 4.8 / Sonnet 4.6 / Haiku 4.5 + Voyage client               |
+| CI                          | ✅ build, typecheck, format, isolation suite gating every PR       |
+
+Later phases (ingestion pipeline, grounded chat + retrieval, the per-tenant MCP
+server, Mission Control, governance, Stripe billing) build additively on these
+seams — see **Build Phases** below.
+
+---
+
+## Architecture
+
+Six layers (PRD §6). Phase 0 lays down Layers 2 & 6 (the Brain + Governance):
+
+```
+Layer 5  Interface      Next.js app (Mission Control + grounded chat) · per-tenant MCP server
+Layer 4  Agents (V2)    Inbox / Leads / Reporting / Ops — scaffolded only
+Layer 3  Orchestration  Inngest (durable ingestion) · Retrieval service (hybrid RAG + rerank)
+Layer 2  Knowledge      pgvector embeddings · Entities + Relationships · Documents + Chunks
+Layer 1  Integration    Connectors: Gmail · Drive · Slack · Notion · Upload
+Layer 6  Governance     RLS · Permissions · Audit log · Eval (cross-cutting)
+```
+
+### Tenant isolation (the moat)
+
+Isolation is enforced in the database, not just the app (PRD §14.1):
+
+- Every tenant-scoped table has `tenantId` and an RLS policy keyed off the
+  Postgres GUC `app.current_tenant_id`.
+- The app connects through an **RLS-enforced role** (NOSUPERUSER, NOBYPASSRLS).
+  `withTenant(tenantId, fn)` sets the GUC with `SET LOCAL` inside a transaction,
+  so every statement — including raw pgvector ANN queries — is hard-scoped.
+- When the GUC is unset, policies reject all rows: **isolation fails closed.**
+- `FORCE ROW LEVEL SECURITY` subjects even the table owner to policy; only a
+  superuser / BYPASSRLS role (used solely for migrations + seeding) is exempt.
+
+The mandatory isolation suite (`tests/`) proves cross-tenant reads, writes, and
+MCP-token resolution are all denied.
+
+---
+
+## Repository layout (PRD §18)
+
+```
+adaapt-brain/
+├─ apps/
+│  └─ web/                 # Next.js 15 app (dashboard + chat + API routes)
+├─ packages/
+│  ├─ db/                  # Prisma schema, migrations (pgvector + RLS), client, withTenant
+│  ├─ shared/              # Zod schemas, TenantContext, audit, plan limits
+│  ├─ llm/                 # Claude model routing (§7.1) + Voyage embeddings/rerank
+│  ├─ ingestion/           # Layer 1 connectors + Inngest pipeline (Phase 1)
+│  ├─ brain/               # entity extraction, layer assembly, retrieval (Phase 1/2)
+│  └─ mcp-server/          # per-tenant MCP server over Streamable HTTP (Phase 3)
+├─ tests/                  # multi-tenant isolation suite (mandatory)
+└─ .github/workflows/ci.yml
+```
+
+## Tech stack (PRD §7)
+
+TypeScript (strict) · Next.js 15 / React 19 · Supabase (Postgres 16 + pgvector)
+· Prisma · Supabase Auth + RLS · Inngest · Anthropic Claude API · Voyage AI
+embeddings + rerank · MCP TypeScript SDK · Stripe · Langfuse.
+
+---
+
+## Local development
+
+### Prerequisites
+
+- Node.js ≥ 20
+- PostgreSQL 16 with the **pgvector** extension
+
+### Setup
 
 ```bash
-# 1. Install
 npm install
+cp .env.example .env            # fill in DATABASE_URL / DIRECT_URL (Supabase)
 
-# 2. Set up the database
-#    Open the Supabase SQL editor and run supabase/schema.sql
-
-# 3. Configure env
-cp .env.example .env.local
-#    Fill in:
-#      NEXT_PUBLIC_SUPABASE_URL
-#      NEXT_PUBLIC_SUPABASE_ANON_KEY
-#      SUPABASE_SERVICE_ROLE_KEY
-#      NEXT_PUBLIC_APP_URL=http://localhost:3000
-
-# 4. Run
-npm run dev
-# → http://localhost:3000
+npm run db:generate             # generate the Prisma client
+npm run db:migrate              # apply migrations (pgvector + tables + RLS)
+npm run build                   # build packages
+npm run typecheck
 ```
 
-## Project structure
+### Run the multi-tenant isolation suite
 
-```
-supabase/schema.sql          # Postgres schema — run once in Supabase
-src/app/                     # Next.js App Router pages + API routes
-  page.tsx                   # Landing
-  create/                    # Create a trip
-  join/                      # Join with code; /join/[code] for deep links
-  trip/[id]/                 # Trip dashboard, add/edit expense, settle, members
-  api/                       # JSON API routes (server-only Supabase client)
-src/components/              # AppShell, Card, Button, MoneyText, MemberChip, …
-src/lib/
-  supabase.ts                # Browser + server-role Supabase clients
-  identity.ts                # Phone-based identity in localStorage
-  settle.ts                  # Balance computation + settlement simplification
-  expenseRepo.ts             # Insert/replace expense + splits in one call
-  wa.ts                      # WhatsApp share message builders
-  format.ts                  # ₹ formatting, relative time, avatar colors
-src/types/                   # Shared TypeScript types
-```
-
-## How it works
-
-### Identity, without auth
-
-When a user creates or joins a trip, they enter a **phone number + name**.
-The server upserts a row in `users` keyed on phone — same number across trips
-gets the same `user.id` back. The client stores `{ user_id, phone, name }` in
-`localStorage` so subsequent forms autofill.
-
-There is no OTP, no Google login, no email. This is fine for an MVP shared
-amongst friends because trips are only reachable via a 6-character invite
-code.
-
-### Settlement math
-
-For each expense, the payer is credited the full amount and each split
-participant is debited their share:
-
-```
-balance[payer]       += expense.amount
-balance[participant] -= split.amount
-```
-
-A **positive** balance means the member should receive money. **Negative**
-means they owe.
-
-The simplification algorithm (`src/lib/settle.ts`) rounds every balance to
-the nearest rupee, then repeatedly matches the largest debtor with the
-largest creditor until everyone is within ₹1 of zero. This guarantees the
-**minimum number of transfers** needed to clear all debts.
-
-Once a transfer is marked settled, it's stored as a row in `settlements`
-with `status = 'settled'` — those rows are folded back into the balance
-computation, so the suggested transfer simply disappears from the list.
-
-### WhatsApp sharing
-
-All sharing uses `wa.me` deep links, no API or token. There are two flavors:
-
-1. **Group plan** — a formatted list of "X → Y: ₹amount" lines plus the
-   invite link. Opens WhatsApp with no recipient; the user picks the group.
-2. **Personal reminder** — targeted at one member, includes their phone in
-   the URL when known so it opens straight into their chat.
-
-## Database
-
-```
-users           id, phone (unique), name
-trips           id, name, emoji, invite_code (unique), created_by
-trip_members    id, trip_id, user_id?, display_name, phone?
-expenses        id, trip_id, payer_id, description, amount, split_type
-expense_splits  id, expense_id, member_id, amount
-settlements     id, trip_id, from_member, to_member, amount, status
-```
-
-RLS is enabled on all tables but the policies are intentionally permissive
-for MVP — security comes from the unguessable invite code. **Tighten before
-a real launch.**
-
-## Design system
-
-| Token            | Value     |
-| ---------------- | --------- |
-| Background       | `#0B0F14` |
-| Card             | `#161C24` |
-| Soft card        | `#1F2937` |
-| Primary mint     | `#22C55E` |
-| Gold accent      | `#FACC15` |
-| Danger red       | `#EF4444` |
-| Text primary     | `#F9FAFB` |
-| Text secondary   | `#CBD5E1` |
-| Text muted       | `#94A3B8` |
-| Card radius      | 24px      |
-| Input radius     | 16px      |
-| Button shape     | pill      |
-| Mobile max width | 430px     |
-
-## Out of scope (intentionally)
-
-OTP, Google login, payment gateways, the WhatsApp Cloud API, AI bill
-scanning, PDF export, expense categories, subscriptions, native apps. This
-is a focused MVP — add only after real usage demands it.
-
-## Scripts
+The suite bootstraps a clean schema, seeds two tenants, and asserts isolation
+against the RLS-enforced role. It needs a Postgres-with-pgvector and two URLs:
 
 ```bash
-npm run dev       # start dev server on :3000
-npm run build     # production build
-npm run start     # serve production build
-npm run lint      # next lint
-npm run typecheck # tsc --noEmit
+export TEST_ADMIN_DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/adaapt_test"
+export TEST_APP_DATABASE_URL="postgresql://adaapt_app:app_secret@127.0.0.1:5432/adaapt_test"
+npm test
 ```
+
+- `TEST_ADMIN_DATABASE_URL` — a superuser/BYPASSRLS role used only to apply the
+  migration and seed (mirrors the service-role path, which never serves tenant
+  traffic).
+- `TEST_APP_DATABASE_URL` — the RLS-enforced application role; isolation is
+  proven against it. The suite creates this role automatically from the URL.
+
+CI runs the same suite against `pgvector/pgvector:pg16` on every push and PR.
+
+---
+
+## Build phases (PRD §16)
+
+- **Phase 0 — Foundations** ✅ schema, pgvector + RLS, isolation suite, CI.
+- **Phase 1 — Ingest & Brain** — connectors (Upload + Gmail first), the Inngest
+  pipeline, embeddings, entity extraction, the three-layer brain + gaps report.
+- **Phase 2 — Consume the Brain** — grounded chat with citations, hybrid
+  retrieval + rerank, Langfuse eval harness.
+- **Phase 3 — MCP (V1 gate)** — the per-tenant MCP server, token
+  issuance/scoping/revocation, all three consumption modes.
+- **Phase 4 — Control & Monetize** — Mission Control, governance/audit, Stripe
+  three-tier billing. → ship V1.
+- **Phase 5 — Agents (V2)** — live agents over the brain (scaffolded here).
+
+## Open product decisions (PRD §21)
+
+Tracked, not yet resolved (none block Phase 0): ZDR for regulated tenants;
+exact price points & query caps; final product name; knowledge-graph timing;
+data-residency region. The first-two-connectors default is **Upload + Gmail**.
